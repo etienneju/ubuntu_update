@@ -7,6 +7,7 @@
 # Usage:
 #   sudo ./build-offline-bundle.sh -m base               # system updates only (default)
 #   sudo ./build-offline-bundle.sh -m xconnect           # system updates + nginx
+#   sudo ./build-offline-bundle.sh -m xconnect-plus      # system updates + nginx + s3cmd (+ logstash if available)
 #   sudo ./build-offline-bundle.sh -m xensor             # system updates + built-in Xensor package list
 #   sudo ./build-offline-bundle.sh -x DIR_OR_DEB         # system updates + Xensor dependencies resolved
 #                                                        #   automatically (implies -m xensor)
@@ -17,7 +18,7 @@
 #   ./build-offline-bundle.sh -m xensor -n               # only list the packages, no download, no root
 #
 # Options:
-#   -m MODE   base | xconnect | xensor        (default: base)
+#   -m MODE   base | xconnect | xconnect-plus | xensor   (default: base)
 #   -x PATH   Xensor install folder (containing Xensor_*.deb) or the .deb itself.
 #             The Xensor install is simulated with "apt-get -s" and the packages it
 #             would newly install are bundled. Replaces the built-in Xensor list.
@@ -31,6 +32,9 @@
 # Modes:
 #   base      Ubuntu system updates only
 #   xconnect  base + nginx
+#   xconnect-plus  xconnect + s3cmd + logstash, with their dependencies.
+#             logstash is not in the Ubuntu archive: it is bundled only if apt can find it
+#             (e.g. the Elastic APT repo is configured on the build machine), otherwise skipped.
 #   xensor    base + Xensor dependency packages
 #
 # Note: always run on a clean (not updated) VM snapshot. Restore the snapshot before every build.
@@ -51,10 +55,15 @@ SIM_FILE=""
 XENSOR_DEB=""
 XENSOR_DYN_PKGS=""
 EXTRA_PKGS=""
+SKIPPED_PKGS=""
 
 # ---------- Packages per mode ----------
 # XConnect: nginx only
 XCONNECT_PKGS="nginx"
+# XConnect-plus: XConnect + s3cmd. Dependencies are pulled in by apt automatically.
+XCONNECT_PLUS_PKGS="$XCONNECT_PKGS s3cmd"
+# Optional: bundled only if apt has an install candidate (logstash is not in the Ubuntu archive).
+XCONNECT_PLUS_OPT_PKGS="logstash"
 # Xensor: built-in fallback list (used when -x is not given).
 # Regenerate it with -x when the Xensor version changes.
 XENSOR_PKGS="libevent-2.1-7t64 libgmp3-dev libgmp-dev libgmpxx4ldbl
@@ -63,6 +72,7 @@ libp11-kit-dev libtasn1-6-dev libtasn1-doc libunbound8 nettle-dev
 net-tools nginx nginx-common ntpdate ntpsec-ntpdate ntpsec-ntpdig python3-ntp"
 
 log() { printf '\033[1;32m[+]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[-]\033[0m %s\n' "$*" >&2; }
 err() { printf '\033[1;31m[!]\033[0m %s\n' "$*" >&2; }
 
 usage() {
@@ -97,9 +107,12 @@ fi
 case "$MODE" in
   base)     MODE_PKGS="" ;;
   xconnect) MODE_PKGS="$XCONNECT_PKGS" ;;
+  xconnect-plus) MODE_PKGS="$XCONNECT_PLUS_PKGS" ;;
   xensor)   MODE_PKGS="$XENSOR_PKGS" ;;
-  *) err "Unknown mode: $MODE (valid: base / xconnect / xensor)"; exit 1 ;;
+  *) err "Unknown mode: $MODE (valid: base / xconnect / xconnect-plus / xensor)"; exit 1 ;;
 esac
+OPT_PKGS=""
+[[ "$MODE" == "xconnect-plus" ]] && OPT_PKGS="$XCONNECT_PLUS_OPT_PKGS"
 # With -x the dependencies are resolved dynamically and replace the built-in list.
 [[ -n "$XENSOR_SRC" ]] && MODE_PKGS=""
 
@@ -114,6 +127,22 @@ build_pkg_list() {
   # shellcheck disable=SC2086
   EXTRA_PKGS="$(printf '%s\n' $MODE_PKGS $XENSOR_DYN_PKGS $FILE_PKGS $USER_PKGS \
     | sort -u | tr '\n' ' ' | sed 's/ *$//')"
+}
+
+# Keep the optional packages that apt can install; skip (with a warning) the ones it cannot find.
+resolve_optional_pkgs() {
+  local p cand
+  for p in $OPT_PKGS; do
+    cand="$(apt-cache policy "$p" 2>/dev/null | awk '/Candidate:/{print $2; exit}' || true)"
+    if [[ -n "$cand" && "$cand" != "(none)" ]]; then
+      MODE_PKGS="$MODE_PKGS $p"
+    else
+      SKIPPED_PKGS="$SKIPPED_PKGS $p"
+      warn "Skipping $p: not found in the apt sources of this machine (not in the Ubuntu archive)"
+    fi
+  done
+  SKIPPED_PKGS="${SKIPPED_PKGS# }"
+  return 0
 }
 
 # Simulate the Xensor install with apt (nothing is installed) and collect the NEW packages.
@@ -167,8 +196,10 @@ if [[ "$LIST_ONLY" -eq 1 ]]; then
     echo "Note: using the existing apt package lists (run 'sudo apt-get update' first for fresh results)."
     resolve_xensor_pkgs "$XENSOR_SRC"
   fi
+  resolve_optional_pkgs
   build_pkg_list
   echo "Mode: $MODE"
+  [[ -n "$SKIPPED_PKGS" ]] && echo "Skipped (not available): $SKIPPED_PKGS"
   # shellcheck disable=SC2086
   echo "Extra packages ($(printf '%s\n' $EXTRA_PKGS | grep -c . || true)):"
   # shellcheck disable=SC2086
@@ -204,6 +235,7 @@ if [[ -n "$XENSOR_SRC" ]]; then
   resolve_xensor_pkgs "$XENSOR_SRC"
   cp "$SIM_FILE" "$BUNDLE/xensor-sim.txt"
 fi
+resolve_optional_pkgs
 build_pkg_list
 
 # ---------- 2. Download updates (separate cache dir, the system cache is not touched) ----------
@@ -253,7 +285,7 @@ cat > "$BUNDLE/install.sh" <<'INSTALL_EOF'
 #   sudo ./install.sh --dry-run          # simulate only, nothing is changed
 #   sudo ./install.sh --install-extras   # extra packages are installed even if not installed yet
 #   sudo ./install.sh --upgrade-only     # extra packages are only upgraded if already installed
-# Default: "xensor" bundles install extra packages; "base" / "xconnect" bundles only upgrade
+# Default: "xensor" / "xconnect-plus" bundles install extra packages; "base" / "xconnect" bundles only upgrade
 # the ones that are already installed.
 set -euo pipefail
 
@@ -282,7 +314,10 @@ DEST=/opt/localrepo
 
 MODE="$(cat "$HERE/MODE" 2>/dev/null || echo base)"
 if [[ -z "$NEWINSTALL" ]]; then
-  [[ "$MODE" == "xensor" ]] && NEWINSTALL=1 || NEWINSTALL=0
+  case "$MODE" in
+    xensor|xconnect-plus) NEWINSTALL=1 ;;
+    *) NEWINSTALL=0 ;;
+  esac
 fi
 echo "[+] Bundle mode: $MODE (extra packages: $([[ "$NEWINSTALL" -eq 1 ]] && echo 'install + upgrade' || echo 'upgrade installed ones only'))"
 
@@ -357,6 +392,7 @@ log "Generating SHA256SUMS"
   echo "kernel_running=$(uname -r)"
   echo "deb_count=$DEB_COUNT"
   echo "extra_packages=$EXTRA_PKGS"
+  echo "skipped_packages=$SKIPPED_PKGS"
   echo "xensor_deb=$(basename "${XENSOR_DEB:-none}")"
   echo "snaps=$SNAPS"
 } > "$BUNDLE/MANIFEST.txt"

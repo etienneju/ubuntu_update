@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ubuntu 24.04 離線更新包 使用手冊</title>
-<meta name="claude:search" content="內部技術手冊精簡版:四個重點、打包機如何準備與打包、離線機如何安裝,以及常見問題的收合式說明。含 base、xconnect、xensor 三種模式的選擇,build-offline-bundle.sh 與 install.sh 的完整參數說明,與可複製的指令。也可稱為離線升級 SOP 或速查卡。">
+<meta name="claude:search" content="內部技術手冊精簡版:四個重點、打包機如何準備與打包、離線機如何安裝,以及常見問題的收合式說明。含 base、xconnect、xconnect-plus、xensor 四種模式的選擇,build-offline-bundle.sh 與 install.sh 的完整參數說明,與可複製的指令。也可稱為離線升級 SOP 或速查卡。">
 <style>
 :root{--bg:#fafaf8;--fg:#1f2328;--mut:#5b636b;--card:#fff;--bd:#e2e4e8;--ac:#b3261e;--code:#0f1720;--codefg:#e6edf3;--warn:#fff4e5;--warnbd:#f0b45a}
 @media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e6e8eb;--mut:#9aa3ad;--card:#1b1e23;--bd:#2c3037;--ac:#ff8a80;--warn:#2b2214;--warnbd:#8a6a2a}}
@@ -66,6 +66,7 @@ sudo ./build-offline-bundle.sh -m xensor -o ~/out</code></pre></div>
 <tr><th>模式 <code class="i">-m</code></th><th>打包內容</th></tr>
 <tr><td><code class="i">base</code></td><td>只有 Ubuntu 系統更新</td></tr>
 <tr><td><code class="i">xconnect</code></td><td>系統更新 + nginx</td></tr>
+<tr><td><code class="i">xconnect-plus</code></td><td>系統更新 + nginx + s3cmd + logstash,連同相依套件。logstash 不在 Ubuntu 官方套件庫,打包機的 apt 找不到時會<strong>自動跳過</strong>並顯示提示</td></tr>
 <tr><td><code class="i">xensor</code></td><td>系統更新 + Xensor 相依套件(內建 20 個;加 <code class="i">-x</code> 可依實際 Xensor 版本自動計算)</td></tr>
 </table>
 <p>產出 <code class="i">.tar.gz</code> 與 <code class="i">.sha256</code>,<strong>兩個檔案都複製到 USB</strong>,然後把打包機還原回快照。想先看會打包什麼,加 <code class="i">-n</code>(不下載)。</p>
@@ -95,8 +96,8 @@ uname -r; sudo nginx -t                          # 驗證 kernel 與 nginx</code
 <div class="pre"><pre><code>sudo ./build-offline-bundle.sh [-m 模式] [-x 路徑] [-p "套件"] [-f 檔案] [-s "snap"] [-o 目錄] [-n] [-h]</code></pre></div>
 <table>
 <tr><th>參數</th><th>說明</th><th>預設</th></tr>
-<tr><td><code class="i">-m 模式</code></td><td><code class="i">base</code> / <code class="i">xconnect</code> / <code class="i">xensor</code>,決定要額外打包哪些套件</td><td><code class="i">base</code></td></tr>
-<tr><td><code class="i">-x 路徑</code></td><td>Xensor 安裝資料夾(內含 <code class="i">Xensor_*.deb</code>)或 deb 檔本身。腳本會用 <code class="i">apt-get -s</code> 模擬安裝,自動算出 Xensor 需要新裝的相依套件並打包,<strong>取代內建的 Xensor 清單</strong>;會自動視為 <code class="i">-m xensor</code>,不能與 <code class="i">-m xconnect</code> 並用</td><td>無(使用內建清單)</td></tr>
+<tr><td><code class="i">-m 模式</code></td><td><code class="i">base</code> / <code class="i">xconnect</code> / <code class="i">xconnect-plus</code> / <code class="i">xensor</code>,決定要額外打包哪些套件</td><td><code class="i">base</code></td></tr>
+<tr><td><code class="i">-x 路徑</code></td><td>Xensor 安裝資料夾(內含 <code class="i">Xensor_*.deb</code>)或 deb 檔本身。腳本會用 <code class="i">apt-get -s</code> 模擬安裝,自動算出 Xensor 需要新裝的相依套件並打包,<strong>取代內建的 Xensor 清單</strong>;會自動視為 <code class="i">-m xensor</code>,不能與 <code class="i">-m xconnect</code> / <code class="i">xconnect-plus</code> 並用</td><td>無(使用內建清單)</td></tr>
 <tr><td><code class="i">-p "pkg1 pkg2"</code></td><td>追加自訂套件(空格分隔),與模式套件合併去重</td><td>無</td></tr>
 <tr><td><code class="i">-f 檔案</code></td><td>從檔案讀取追加套件,每行一個,空行與 <code class="i">#</code> 開頭的行會略過</td><td>無</td></tr>
 <tr><td><code class="i">-s "snap1 snap2"</code></td><td>追加 snap 套件,會下載 <code class="i">.snap</code> 與 <code class="i">.assert</code>,離線機自動安裝</td><td>無</td></tr>
@@ -111,6 +112,7 @@ uname -r; sudo nginx -t                          # 驗證 kernel 與 nginx</code
 </ul>
 <div class="pre"><pre><code>./build-offline-bundle.sh -m xensor -n                    # 預覽 xensor 會打包哪些套件
 sudo ./build-offline-bundle.sh -m xconnect -o ~/out       # 系統更新 + nginx
+sudo ./build-offline-bundle.sh -m xconnect-plus -o ~/out  # 系統更新 + nginx + s3cmd (+ logstash)
 sudo ./build-offline-bundle.sh -x /home/xuser/Xensor_1.6.4-u2404   # 自動解析 Xensor 相依套件並打包
 sudo ./build-offline-bundle.sh -m xensor -p "vim"         # xensor + 自訂套件
 sudo ./build-offline-bundle.sh -m base -f pkgs.txt        # 只用檔案裡的套件
@@ -120,7 +122,7 @@ sudo ./build-offline-bundle.sh -s "firefox"               # 系統更新 + snap<
 <div class="pre"><pre><code>sudo ./install.sh [--dry-run] [--install-extras | --upgrade-only]</code></pre></div>
 <table>
 <tr><th>參數</th><th>說明</th></tr>
-<tr><td>(無參數)</td><td>依更新包的模式決定:<code class="i">xensor</code> 模式新裝 + 升級額外套件;<code class="i">base</code> / <code class="i">xconnect</code> 只升級已安裝者。啟動時會顯示目前採用哪種行為</td></tr>
+<tr><td>(無參數)</td><td>依更新包的模式決定:<code class="i">xensor</code> / <code class="i">xconnect-plus</code> 模式新裝 + 升級額外套件;<code class="i">base</code> / <code class="i">xconnect</code> 只升級已安裝者。啟動時會顯示目前採用哪種行為</td></tr>
 <tr><td><code class="i">--dry-run</code></td><td>只模擬,不改動系統;可與下面兩個參數搭配</td></tr>
 <tr><td><code class="i">--install-extras</code></td><td>強制:額外套件未安裝時也新裝</td></tr>
 <tr><td><code class="i">--upgrade-only</code></td><td>強制:額外套件只升級已安裝者,不新裝</td></tr>
