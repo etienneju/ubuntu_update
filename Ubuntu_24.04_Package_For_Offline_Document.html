@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ubuntu 24.04 離線更新包 使用手冊</title>
+<meta name="claude:search" content="內部技術手冊精簡版:四個重點、打包機如何準備與打包、離線機如何安裝,以及常見問題的收合式說明。含 base、xconnect、xensor 三種模式的選擇,build-offline-bundle.sh 與 install.sh 的完整參數說明,與可複製的指令。也可稱為離線升級 SOP 或速查卡。">
+<style>
+:root{--bg:#fafaf8;--fg:#1f2328;--mut:#5b636b;--card:#fff;--bd:#e2e4e8;--ac:#b3261e;--code:#0f1720;--codefg:#e6edf3;--warn:#fff4e5;--warnbd:#f0b45a}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e6e8eb;--mut:#9aa3ad;--card:#1b1e23;--bd:#2c3037;--ac:#ff8a80;--warn:#2b2214;--warnbd:#8a6a2a}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 -apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 18px 80px}
+h1{font-size:1.6rem;margin:0 0 2px}
+.sub{color:var(--mut);margin:0 0 20px}
+h2{font-size:1.2rem;margin:34px 0 10px;padding-left:10px;border-left:4px solid var(--ac)}
+p{margin:6px 0}
+.key{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:14px 0}
+.key div{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;font-size:.93rem}
+.key b{display:block;color:var(--ac);font-size:.85rem;margin-bottom:2px}
+.pre{position:relative;margin:8px 0}
+pre{margin:0;background:var(--code);color:var(--codefg);padding:13px 16px;border-radius:8px;overflow-x:auto;font:13.5px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+button.cp{position:absolute;top:6px;right:6px;font:12px sans-serif;background:#2b3138;color:#cfd6dd;border:1px solid #3b434c;border-radius:6px;padding:3px 9px;cursor:pointer}
+code.i{background:rgba(127,127,127,.18);padding:1px 6px;border-radius:4px;font:.9em ui-monospace,Menlo,Consolas,monospace}
+table{border-collapse:collapse;width:100%;font-size:.94rem;margin:8px 0}
+th,td{border:1px solid var(--bd);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--card)}
+ul{padding-left:20px;margin:6px 0}
+li{margin:3px 0}
+.note{background:var(--warn);border:1px solid var(--warnbd);border-radius:8px;padding:9px 13px;margin:12px 0}
+details{background:var(--card);border:1px solid var(--bd);border-radius:8px;margin:8px 0;padding:0 14px}
+summary{cursor:pointer;padding:10px 0;font-weight:600}
+details[open] summary{border-bottom:1px solid var(--bd);margin-bottom:8px}
+details .pre{margin:8px 0 12px}
+</style>
+</head>
+<body>
+<main>
+<h1>離線更新包 使用手冊</h1>
+<p class="sub">Ubuntu 24.04 · 內部技術支援 / 維運</p>
+
+<div class="key">
+<div><b>① 打包機要乾淨</b>未更新的 Ubuntu 24.04,先做快照</div>
+<div><b>② 一行打包</b><code class="i">build-offline-bundle.sh -m 模式</code></div>
+<div><b>③ 離線機安裝</b><code class="i">install.sh</code> → 重開機</div>
+<div><b>④ 再更新 = 重做</b>還原快照、重新打包、重新安裝</div>
+</div>
+
+<h2>一、打包機</h2>
+
+<p><strong>準備(只做一次)</strong></p>
+<ul>
+<li>VM:Ubuntu 24.04、amd64,類型與離線機相同(Server 或 Desktop)。</li>
+<li>裝好後<strong>不要更新</strong>、不要多裝東西、不要裝 Xensor,然後建立快照 <code class="i">clean-base</code>。</li>
+<li>確認真的未更新(數字不該接近 0,否則離線機會缺更新):</li>
+</ul>
+<div class="pre"><pre><code>sudo apt-get update; apt list --upgradable 2&gt;/dev/null | grep -c upgradable</code></pre></div>
+
+<p><strong>每次打包</strong></p>
+<div class="pre"><pre><code># 1. 先把 VM 還原到 clean-base 快照
+sudo apt-get update
+sudo ./build-offline-bundle.sh -m xensor -o ~/out</code></pre></div>
+
+<table>
+<tr><th>模式 <code class="i">-m</code></th><th>打包內容</th></tr>
+<tr><td><code class="i">base</code></td><td>只有 Ubuntu 系統更新</td></tr>
+<tr><td><code class="i">xconnect</code></td><td>系統更新 + nginx</td></tr>
+<tr><td><code class="i">xensor</code></td><td>系統更新 + Xensor 相依套件(內建 20 個;加 <code class="i">-x</code> 可依實際 Xensor 版本自動計算)</td></tr>
+</table>
+<p>產出 <code class="i">.tar.gz</code> 與 <code class="i">.sha256</code>,<strong>兩個檔案都複製到 USB</strong>,然後把打包機還原回快照。想先看會打包什麼,加 <code class="i">-n</code>(不下載)。</p>
+
+<h2>二、離線機</h2>
+<div class="pre"><pre><code>sha256sum ubuntu2404-offline-amd64-*.tar.gz     # 與 .sha256 的雜湊比對,必須一致
+cat ubuntu2404-offline-amd64-*.tar.gz.sha256
+tar xzf ubuntu2404-offline-amd64-*.tar.gz &amp;&amp; cd ubuntu2404-offline-amd64-*
+sudo ./install.sh --dry-run                      # 先模擬,確認會升級什麼
+sudo ./install.sh                                # 正式安裝
+sudo reboot
+uname -r; sudo nginx -t                          # 驗證 kernel 與 nginx</code></pre></div>
+
+<div class="note">
+<strong>注意</strong>
+<ul>
+<li>重要主機先做快照或備份,安裝後<strong>無法自動回滾</strong>。</li>
+<li>nginx 會重啟,請在維護時段進行。</li>
+<li>每次更新都用<strong>新打的包</strong>,不要重複使用舊包。</li>
+<li>只安裝 Xensor 自己的 deb,<strong>不要整批裝 <code class="i">mydebs</code></strong>(版本較舊,會降版或衝突)。</li>
+</ul>
+</div>
+
+<h2>三、參數說明</h2>
+
+<p><strong>build-offline-bundle.sh</strong>(打包機)</p>
+<div class="pre"><pre><code>sudo ./build-offline-bundle.sh [-m 模式] [-x 路徑] [-p "套件"] [-f 檔案] [-s "snap"] [-o 目錄] [-n] [-h]</code></pre></div>
+<table>
+<tr><th>參數</th><th>說明</th><th>預設</th></tr>
+<tr><td><code class="i">-m 模式</code></td><td><code class="i">base</code> / <code class="i">xconnect</code> / <code class="i">xensor</code>,決定要額外打包哪些套件</td><td><code class="i">base</code></td></tr>
+<tr><td><code class="i">-x 路徑</code></td><td>Xensor 安裝資料夾(內含 <code class="i">Xensor_*.deb</code>)或 deb 檔本身。腳本會用 <code class="i">apt-get -s</code> 模擬安裝,自動算出 Xensor 需要新裝的相依套件並打包,<strong>取代內建的 Xensor 清單</strong>;會自動視為 <code class="i">-m xensor</code>,不能與 <code class="i">-m xconnect</code> 並用</td><td>無(使用內建清單)</td></tr>
+<tr><td><code class="i">-p "pkg1 pkg2"</code></td><td>追加自訂套件(空格分隔),與模式套件合併去重</td><td>無</td></tr>
+<tr><td><code class="i">-f 檔案</code></td><td>從檔案讀取追加套件,每行一個,空行與 <code class="i">#</code> 開頭的行會略過</td><td>無</td></tr>
+<tr><td><code class="i">-s "snap1 snap2"</code></td><td>追加 snap 套件,會下載 <code class="i">.snap</code> 與 <code class="i">.assert</code>,離線機自動安裝</td><td>無</td></tr>
+<tr><td><code class="i">-o 目錄</code></td><td>輸出目錄(不存在會自動建立)</td><td>目前目錄</td></tr>
+<tr><td><code class="i">-n</code></td><td>只列出會打包的套件並結束,不下載、<strong>不需 root</strong></td><td>—</td></tr>
+<tr><td><code class="i">-h</code></td><td>顯示用法</td><td>—</td></tr>
+</table>
+<ul>
+<li>無論哪個模式,都會先下載完整的 Ubuntu 系統更新(<code class="i">dist-upgrade</code>)。</li>
+<li>需用 root 執行,且必須是 Ubuntu 24.04;其他版本會直接中止。</li>
+<li>模式不認得時會報錯並中止,不會繼續打包。</li>
+</ul>
+<div class="pre"><pre><code>./build-offline-bundle.sh -m xensor -n                    # 預覽 xensor 會打包哪些套件
+sudo ./build-offline-bundle.sh -m xconnect -o ~/out       # 系統更新 + nginx
+sudo ./build-offline-bundle.sh -x /home/xuser/Xensor_1.6.4-u2404   # 自動解析 Xensor 相依套件並打包
+sudo ./build-offline-bundle.sh -m xensor -p "vim"         # xensor + 自訂套件
+sudo ./build-offline-bundle.sh -m base -f pkgs.txt        # 只用檔案裡的套件
+sudo ./build-offline-bundle.sh -s "firefox"               # 系統更新 + snap</code></pre></div>
+
+<p><strong>install.sh</strong>(離線機,在解壓後的資料夾內執行)</p>
+<div class="pre"><pre><code>sudo ./install.sh [--dry-run] [--install-extras | --upgrade-only]</code></pre></div>
+<table>
+<tr><th>參數</th><th>說明</th></tr>
+<tr><td>(無參數)</td><td>依更新包的模式決定:<code class="i">xensor</code> 模式新裝 + 升級額外套件;<code class="i">base</code> / <code class="i">xconnect</code> 只升級已安裝者。啟動時會顯示目前採用哪種行為</td></tr>
+<tr><td><code class="i">--dry-run</code></td><td>只模擬,不改動系統;可與下面兩個參數搭配</td></tr>
+<tr><td><code class="i">--install-extras</code></td><td>強制:額外套件未安裝時也新裝</td></tr>
+<tr><td><code class="i">--upgrade-only</code></td><td>強制:額外套件只升級已安裝者,不新裝</td></tr>
+</table>
+<ul>
+<li>兩個強制參數都會覆蓋模式的預設行為;<code class="i">--install-extras</code> 與 <code class="i">--upgrade-only</code> 請擇一使用。</li>
+<li>不論有無參數,都會先驗證包內檔案的 SHA256,並做完整的 <code class="i">dist-upgrade</code>。</li>
+<li>不會修改系統原本的 apt 來源設定;現有設定檔一律保留。</li>
+<li><code class="i">install.sh</code> 沒有 <code class="i">-h</code>,用法請看檔案開頭的註解。</li>
+</ul>
+<div class="pre"><pre><code>sudo ./install.sh --dry-run                    # 先模擬(依模式預設行為)
+sudo ./install.sh                              # 正式安裝
+sudo ./install.sh --install-extras             # 離線機沒有 nginx,但也要新裝
+sudo ./install.sh --upgrade-only --dry-run     # 只模擬「升級已安裝者」的結果</code></pre></div>
+
+<h2>四、常見問題</h2>
+
+<details>
+<summary>卡在 Restarting services(含 ssh)</summary>
+<p>needrestart 自動重啟服務所致,新包已關閉。舊包請這樣執行:</p>
+<div class="pre"><pre><code>sudo env NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 ./install.sh</code></pre></div>
+<p>已卡住時:先等 3 到 5 分鐘,再開另一個終端機處理後執行 <code class="i">sudo dpkg --configure -a</code>。</p>
+</details>
+
+<details>
+<summary>unmet dependencies(相依套件錯誤)</summary>
+<p>離線機有更新包沒涵蓋的套件,或打包機不是乾淨快照。請回打包機補抓(<code class="i">-p "套件名"</code>),不要強制安裝。</p>
+</details>
+
+<details>
+<summary>安裝中途中斷(斷電、SSH 斷線)</summary>
+<div class="pre"><pre><code>sudo dpkg --configure -a
+sudo ./install.sh</code></pre></div>
+</details>
+
+<details>
+<summary>Xensor 版本換了,要重算套件清單</summary>
+<p>內建清單只對應舊版 Xensor。換版後,在乾淨快照上用 <code class="i">-x</code> 讓腳本自動重算,不需要手動維護清單:</p>
+<div class="pre"><pre><code>./build-offline-bundle.sh -x /home/xuser/Xensor_新版資料夾 -n     # 先預覽算出哪些套件
+sudo ./build-offline-bundle.sh -x /home/xuser/Xensor_新版資料夾 -o ~/out</code></pre></div>
+<p>若打包機已安裝 xensor,腳本會中止並提示還原快照。</p>
+</details>
+
+<details>
+<summary>其他錯誤訊息</summary>
+<ul>
+<li><code class="i">Could not get lock /var/lib/dpkg/lock</code>:另一個 apt 在執行,等它結束,不要刪 lock 檔。</li>
+<li><code class="i">W: ... _apt ... Permission denied</code>:無害警告,可忽略。</li>
+<li><code class="i">E: Unable to locate package</code>(打包時):套件名稱拼錯,或沒先執行 <code class="i">apt-get update</code>。</li>
+</ul>
+</details>
+</main>
+
+<script>
+document.querySelectorAll('.pre').forEach(function(w){
+  var b=document.createElement('button');b.className='cp';b.type='button';b.textContent='複製';
+  b.addEventListener('click',function(){
+    var t=w.querySelector('pre').innerText;
+    try{
+      navigator.clipboard.writeText(t).then(function(){b.textContent='已複製';setTimeout(function(){b.textContent='複製'},1500)},function(){b.textContent='請手動複製'});
+    }catch(e){b.textContent='請手動複製'}
+  });
+  w.appendChild(b);
+});
+</script>
+</body>
+</html>
